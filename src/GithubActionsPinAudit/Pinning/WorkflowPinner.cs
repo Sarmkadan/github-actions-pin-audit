@@ -31,18 +31,25 @@ public sealed class WorkflowPinner(IShaResolver resolver)
     /// <summary>Pins a workflow given as text.</summary>
     public PinResult Pin(string file, string source)
     {
-        var document = WorkflowParser.Parse(file, source);
-        var usesValues = document.Jobs
+        // A leading BOM is not part of the YAML text; the parser would read it as part of the first key.
+        var bom = source.StartsWith('\uFEFF') ? "\uFEFF" : string.Empty;
+        var body = source[bom.Length..];
+
+        // Aliases share the anchored node, so the same scalar can be reached more than once.
+        var usesValues = WorkflowParser.ParseAll(file, body)
+            .SelectMany(d => d.Jobs)
             .SelectMany(j => j.Steps.Select(s => s.Uses).Prepend(j.Uses))
             .OfType<YamlValue>()
+            .DistinctBy(v => v.StartIndex)
             .OrderByDescending(v => v.StartIndex)
             .ToList();
 
-        var text = new StringBuilder(source);
+        var text = new StringBuilder(body);
         var changes = new List<PinChange>();
         foreach (var uses in usesValues)
         {
-            if (!ActionRef.TryParse(uses.Value, out var action) || action is null || action.IsPinned || action.Ref.Length == 0)
+            var original = uses.Value.Trim();
+            if (!ActionRef.TryParse(original, out var action) || action is null || action.IsPinned || action.Ref.Length == 0)
             {
                 continue;
             }
@@ -50,21 +57,37 @@ public sealed class WorkflowPinner(IShaResolver resolver)
             var sha = _resolver.Resolve(action.Repository, action.Ref);
             if (sha is null)
             {
-                changes.Add(new PinChange(file, uses.Line, uses.Value, null));
+                changes.Add(new PinChange(file, uses.Line, original, null));
                 continue;
             }
 
             var replacement = $"{action.Target}@{sha.ToLowerInvariant()}";
-            changes.Add(new PinChange(file, uses.Line, uses.Value, replacement));
+            changes.Add(new PinChange(file, uses.Line, original, replacement));
             ReplaceScalar(text, uses, replacement, action.Ref);
         }
 
         changes.Reverse();
-        return new PinResult(text.ToString(), changes);
+        return new PinResult(bom + text, changes);
     }
 
     private static void ReplaceScalar(StringBuilder text, YamlValue uses, string replacement, string version)
     {
+        // The scalar span starts at any anchor or tag ("&a", "!!str"); those must survive so aliases still resolve.
+        var start = SkipNodeProperties(text, uses.StartIndex);
+
+        if (uses.Style is YamlDotNet.Core.ScalarStyle.Literal or YamlDotNet.Core.ScalarStyle.Folded)
+        {
+            // Block content cannot carry a trailing comment, so the value becomes a plain one-line scalar.
+            // The span ends after the content's last line break; keep exactly that break so the next key stays intact.
+            var span = text.ToString(start, uses.EndIndex - start);
+            var lineBreak = span.EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n"
+                : span.EndsWith('\n') ? "\n"
+                : string.Empty;
+            text.Remove(start, uses.EndIndex - start);
+            text.Insert(start, $"{replacement} # {version}{lineBreak}");
+            return;
+        }
+
         var lineEnd = uses.EndIndex;
         while (lineEnd < text.Length && text[lineEnd] != '\n' && text[lineEnd] != '\r')
         {
@@ -86,13 +109,32 @@ public sealed class WorkflowPinner(IShaResolver resolver)
         var newScalar = quote + replacement + quote;
         if (replaceTail)
         {
-            text.Remove(uses.StartIndex, lineEnd - uses.StartIndex);
-            text.Insert(uses.StartIndex, $"{newScalar} # {version}");
+            text.Remove(start, lineEnd - start);
+            text.Insert(start, $"{newScalar} # {version}");
         }
         else
         {
-            text.Remove(uses.StartIndex, uses.EndIndex - uses.StartIndex);
-            text.Insert(uses.StartIndex, newScalar);
+            text.Remove(start, uses.EndIndex - start);
+            text.Insert(start, newScalar);
         }
+    }
+
+    private static int SkipNodeProperties(StringBuilder text, int index)
+    {
+        var i = index;
+        while (i < text.Length && text[i] is '&' or '!')
+        {
+            while (i < text.Length && !char.IsWhiteSpace(text[i]))
+            {
+                i++;
+            }
+
+            while (i < text.Length && char.IsWhiteSpace(text[i]))
+            {
+                i++;
+            }
+        }
+
+        return i;
     }
 }

@@ -28,6 +28,18 @@ public static class WorkflowParser
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(source);
 
+        var documents = ParseAll(file, source);
+        return documents.Count == 0 ? new WorkflowDocument { File = file, Source = source } : documents[0];
+    }
+
+    /// <summary>
+    /// Parses every mapping document in a multi-document stream, in source order. Offsets in each
+    /// document refer to <paramref name="source"/>. Non-mapping documents after the first are skipped
+    /// because they cannot hold jobs or steps.
+    /// </summary>
+    /// <exception cref="WorkflowParseException">The text is not valid YAML, or the first document is not a mapping.</exception>
+    internal static IReadOnlyList<WorkflowDocument> ParseAll(string file, string source)
+    {
         var stream = new YamlStream();
         using var reader = new StringReader(source);
         var parser = new TrackingParser(new Parser(reader));
@@ -46,26 +58,33 @@ public static class WorkflowParser
             throw new WorkflowParseException("Invalid YAML: unexpected content.", parser.LastLine + 1, ex);
         }
 
-        if (stream.Documents.Count == 0)
+        var documents = new List<WorkflowDocument>();
+        for (var i = 0; i < stream.Documents.Count; i++)
         {
-            return new WorkflowDocument { File = file, Source = source };
+            var rootNode = stream.Documents[i].RootNode;
+            if (rootNode is not YamlMappingNode root)
+            {
+                if (i == 0)
+                {
+                    throw new WorkflowParseException("Workflow root must be a mapping.", ToLine(rootNode.Start));
+                }
+
+                continue;
+            }
+
+            var (triggers, triggersLine) = ParseTriggers(root);
+            documents.Add(new WorkflowDocument
+            {
+                File = file,
+                Source = source,
+                Triggers = triggers,
+                TriggersLine = triggersLine,
+                Permissions = ParsePermissions(root),
+                Jobs = ParseJobs(root),
+            });
         }
 
-        if (stream.Documents[0].RootNode is not YamlMappingNode root)
-        {
-            throw new WorkflowParseException("Workflow root must be a mapping.", ToLine(stream.Documents[0].RootNode.Start));
-        }
-
-        var (triggers, triggersLine) = ParseTriggers(root);
-        return new WorkflowDocument
-        {
-            File = file,
-            Source = source,
-            Triggers = triggers,
-            TriggersLine = triggersLine,
-            Permissions = ParsePermissions(root),
-            Jobs = ParseJobs(root),
-        };
+        return documents;
     }
 
     private static (List<string> Triggers, int Line) ParseTriggers(YamlMappingNode root)

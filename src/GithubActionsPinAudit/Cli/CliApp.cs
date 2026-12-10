@@ -1,3 +1,4 @@
+using System.Text;
 using GithubActionsPinAudit.Model;
 using GithubActionsPinAudit.Output;
 using GithubActionsPinAudit.Pinning;
@@ -110,7 +111,8 @@ public static class CliApp
         foreach (var path in RuleRunner.DiscoverWorkflows(options.Directory))
         {
             var relative = Path.GetRelativePath(options.Directory, path).Replace('\\', '/');
-            var source = File.ReadAllText(path);
+            var bytes = File.ReadAllBytes(path);
+            var (source, encoding, preamble) = DecodeText(bytes);
             PinResult result;
             try
             {
@@ -138,11 +140,25 @@ public static class CliApp
 
             if (!options.DryRun && !string.Equals(result.Text, source, StringComparison.Ordinal))
             {
-                File.WriteAllText(path, result.Text);
+                File.WriteAllBytes(path, [.. preamble, .. encoding.GetBytes(result.Text)]);
             }
         }
 
         stdout.WriteLine($"{pinned} reference(s) pinned{(options.DryRun ? " (dry run)" : string.Empty)}, {unresolved} unresolved.");
         return unresolved > 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Decodes a file the way it was written: the encoding comes from its byte order mark (UTF-8 when there is none),
+    /// and the BOM bytes are returned separately so they can be written back unchanged.
+    /// </summary>
+    private static (string Text, Encoding Encoding, byte[] Preamble) DecodeText(byte[] bytes)
+    {
+        using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), detectEncodingFromByteOrderMarks: true);
+        var text = reader.ReadToEnd();
+        var encoding = reader.CurrentEncoding;
+        var bom = encoding.GetPreamble();
+        var preamble = bom.Length > 0 && bytes.AsSpan().StartsWith(bom) ? bom : [];
+        return (text, encoding, preamble);
     }
 }

@@ -20,7 +20,7 @@ line numbers and can rewrite mutable refs to SHAs from a reviewed lock file - fu
 | GHA002 | medium   | No top-level `permissions:` while some job has none either |
 | GHA003 | high     | `permissions: write-all` at workflow or job level |
 | GHA004 | critical | `pull_request_target` workflow that checks out the PR head (`ref`/`repository` from `github.event.pull_request.head.*`, `github.head_ref`) |
-| GHA005 | high     | `${{ github.event.* }}` or `${{ github.head_ref }}` interpolated directly in a `run:` script |
+| GHA005 | high / medium / low | Untrusted value interpolated directly in a `run:` script: known-tainted `github.event` fields (title, body, message, ref, …) and `github.head_ref` (high); other `github.event` fields not on the known-safe list (medium); `inputs.*` on `workflow_dispatch`/`workflow_call` workflows (low) |
 | GHA000 | high     | Workflow file that is not valid YAML |
 
 ## Install

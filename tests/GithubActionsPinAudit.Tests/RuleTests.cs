@@ -196,4 +196,53 @@ public class ScriptInjectionRuleTests
 
         Assert.Equal(2, findings.Count);
     }
+
+    [Theory]
+    [InlineData("${{ github.event.issue.title }}", "High")]
+    [InlineData("${{github.event.issue.title}}", "High")]
+    [InlineData("${{  github.event.issue.title  }}", "High")]
+    [InlineData("${{ github.event.pull_request.head.ref }}", "High")]
+    [InlineData("${{ github.event.commits[0].message }}", "High")]
+    [InlineData("${{ github.event.commits[*].author.email }}", "High")]
+    [InlineData("${{ github.event['issue']['title'] }}", "High")]
+    [InlineData("${{ github.event.label.name }}", "High")]
+    [InlineData("${{ github.event.pages[0].page_name }}", "High")]
+    [InlineData("${{ toJSON(github.event) }}", "High")]
+    [InlineData("${{ format('{0}', github.event.issue.title) }}", "High")]
+    [InlineData("${{ github.head_ref }}", "High")]
+    [InlineData("${{ github.event.foo.bar }}", "Medium")]
+    [InlineData("${{ github.event.pull_request.number }}", "None")]
+    [InlineData("${{ github.event.repository.id }}", "None")]
+    [InlineData("${{ github.event.pull_request.head.sha }}", "None")]
+    [InlineData("${{ github.sha }}", "None")]
+    [InlineData("${{ github.event.inputs.version }}", "Low")]
+    [InlineData("${{ inputs.version }}", "Low")]
+    [InlineData("${{ format('{0}', inputs.version) }}", "Low")]
+    public void Evaluate_Expression_ReportsExpectedSeverity(string expression, string expected)
+    {
+        const string header = "on: workflow_dispatch\njobs:\n  a:\n    steps:\n      - run: |\n          echo ";
+        var findings = Scan.Text(header + expression + "\n", _rule);
+
+        if (expected == "None")
+        {
+            Assert.Empty(findings);
+            return;
+        }
+
+        Assert.Equal(Enum.Parse<Severity>(expected), Assert.Single(findings).Severity);
+    }
+
+    [Fact]
+    public void Evaluate_InputsOnPushWorkflow_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: push\njobs:\n  a:\n    steps:\n      - run: echo ${{ inputs.version }}\n", _rule));
+    }
+
+    [Fact]
+    public void Evaluate_IndexedPath_SuggestsEnvNameOfLastField()
+    {
+        var f = Assert.Single(Scan.Text("jobs:\n  a:\n    steps:\n      - run: echo ${{ github.event.commits[0].message }}\n", _rule));
+
+        Assert.Contains("MESSAGE", f.Fix, StringComparison.Ordinal);
+    }
 }

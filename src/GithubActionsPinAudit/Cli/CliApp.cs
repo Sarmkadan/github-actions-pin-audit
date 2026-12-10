@@ -1,0 +1,148 @@
+using GithubActionsPinAudit.Model;
+using GithubActionsPinAudit.Output;
+using GithubActionsPinAudit.Pinning;
+using GithubActionsPinAudit.Rules;
+
+namespace GithubActionsPinAudit.Cli;
+
+/// <summary>
+/// Entry point logic, separated from <c>Main</c> for testing. Exit codes: 0 ok, 1 findings at or
+/// above <c>--fail-on</c> (or unresolved pins), 2 usage or input error.
+/// </summary>
+public static class CliApp
+{
+    /// <summary>Tool version reported in SARIF output.</summary>
+    public const string Version = "0.1.0";
+
+    /// <summary>Usage text.</summary>
+    public const string Usage = """
+        gha-audit - audit GitHub Actions workflows for supply-chain risks
+
+        Usage:
+          gha-audit scan <dir> [--format text|json|sarif] [--fail-on <severity>] [--output <file>]
+          gha-audit pin <dir> [--resolver offline-lockfile] [--lockfile <path>] [--dry-run]
+
+        Severities: note, low, medium, high, critical (or none)
+        """;
+
+    /// <summary>Runs the tool.</summary>
+    public static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(stdout);
+        ArgumentNullException.ThrowIfNull(stderr);
+
+        if (args.Count == 1 && args[0] is "-h" or "--help" or "help")
+        {
+            stdout.WriteLine(Usage);
+            return 0;
+        }
+
+        if (args.Count == 1 && args[0] is "--version")
+        {
+            stdout.WriteLine(Version);
+            return 0;
+        }
+
+        CliOptions options;
+        try
+        {
+            options = CliParser.Parse(args);
+        }
+        catch (CliUsageException ex)
+        {
+            stderr.WriteLine($"error: {ex.Message}");
+            stderr.WriteLine(Usage);
+            return 2;
+        }
+
+        try
+        {
+            return options.Command == "scan"
+                ? Scan(options, stdout, stderr)
+                : Pin(options, stdout, stderr, resolverOverride);
+        }
+        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or FormatException or IOException or UnauthorizedAccessException)
+        {
+            stderr.WriteLine($"error: {ex.Message}");
+            return 2;
+        }
+    }
+
+    private static int Scan(CliOptions options, TextWriter stdout, TextWriter stderr)
+    {
+        var runner = new RuleRunner(RuleRunner.DefaultRules());
+        var fileCount = RuleRunner.DiscoverWorkflows(options.Directory).Count;
+        var findings = runner.ScanDirectory(options.Directory);
+
+        using var fileWriter = options.Output is null ? null : new StreamWriter(options.Output);
+        var writer = (TextWriter?)fileWriter ?? stdout;
+        switch (options.Format)
+        {
+            case OutputFormat.Json:
+                JsonReportWriter.Write(writer, findings);
+                break;
+            case OutputFormat.Sarif:
+                SarifWriter.Write(writer, findings, runner.Rules, Version);
+                break;
+            default:
+                TextReportWriter.Write(writer, findings, fileCount);
+                break;
+        }
+
+        if (options.FailOn is { } threshold && findings.Any(f => f.Severity >= threshold))
+        {
+            stderr.WriteLine($"Failing: findings at or above '{threshold.ToString().ToLowerInvariant()}'.");
+            return 1;
+        }
+
+        return 0;
+    }
+
+    private static int Pin(CliOptions options, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride)
+    {
+        var resolver = resolverOverride ?? LockFileResolver.Load(
+            options.LockFile ?? Path.Combine(options.Directory, LockFileResolver.DefaultFileName));
+        var pinner = new WorkflowPinner(resolver);
+
+        var pinned = 0;
+        var unresolved = 0;
+        foreach (var path in RuleRunner.DiscoverWorkflows(options.Directory))
+        {
+            var relative = Path.GetRelativePath(options.Directory, path).Replace('\\', '/');
+            var source = File.ReadAllText(path);
+            PinResult result;
+            try
+            {
+                result = pinner.Pin(relative, source);
+            }
+            catch (WorkflowParseException ex)
+            {
+                stderr.WriteLine($"{relative}:{ex.Line}: skipped, {ex.Message}");
+                continue;
+            }
+
+            foreach (var change in result.Changes)
+            {
+                if (change.Resolved)
+                {
+                    pinned++;
+                    stdout.WriteLine($"{change.File}:{change.Line}: {change.Original} -> {change.Replacement}");
+                }
+                else
+                {
+                    unresolved++;
+                    stderr.WriteLine($"{change.File}:{change.Line}: no lock entry for '{change.Original}'");
+                }
+            }
+
+            if (!options.DryRun && !string.Equals(result.Text, source, StringComparison.Ordinal))
+            {
+                File.WriteAllText(path, result.Text);
+            }
+        }
+
+        stdout.WriteLine($"{pinned} reference(s) pinned{(options.DryRun ? " (dry run)" : string.Empty)}, {unresolved} unresolved.");
+        return unresolved > 0 ? 1 : 0;
+    }
+}

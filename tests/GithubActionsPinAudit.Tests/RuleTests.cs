@@ -1,0 +1,199 @@
+using GithubActionsPinAudit.Model;
+using GithubActionsPinAudit.Rules;
+
+namespace GithubActionsPinAudit.Tests;
+
+public class UnpinnedActionRuleTests
+{
+    private readonly UnpinnedActionRule _rule = new();
+
+    [Fact]
+    public void Evaluate_TagRef_ReportsHighOnUsesLine()
+    {
+        var findings = Scan.Text("jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n", _rule);
+
+        var f = Assert.Single(findings);
+        Assert.Equal("GHA001", f.RuleId);
+        Assert.Equal(Severity.High, f.Severity);
+        Assert.Equal(4, f.Line);
+        Assert.Contains("actions/checkout@v4", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Evaluate_FullSha_NoFinding()
+    {
+        Assert.Empty(Scan.Text($"jobs:\n  a:\n    steps:\n      - uses: actions/checkout@{Scan.Sha}\n", _rule));
+    }
+
+    [Fact]
+    public void Evaluate_ShortSha_IsStillUnpinned()
+    {
+        Assert.Single(Scan.Text("jobs:\n  a:\n    steps:\n      - uses: actions/checkout@11bd719\n", _rule));
+    }
+
+    [Fact]
+    public void Evaluate_LocalAction_Ignored()
+    {
+        Assert.Empty(Scan.Text("jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/setup\n", _rule));
+    }
+
+    [Theory]
+    [InlineData("docker://alpine:3.19", 1)]
+    [InlineData("docker://alpine@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1", 0)]
+    public void Evaluate_DockerRefs_RequireDigest(string uses, int expected)
+    {
+        Assert.Equal(expected, Scan.Text($"jobs:\n  a:\n    steps:\n      - uses: {uses}\n", _rule).Count);
+    }
+
+    [Fact]
+    public void Evaluate_ReusableWorkflowOnJob_Reported()
+    {
+        var findings = Scan.Text("jobs:\n  call:\n    uses: org/repo/.github/workflows/build.yml@main\n", _rule);
+
+        Assert.Equal(3, Assert.Single(findings).Line);
+    }
+
+    [Fact]
+    public void Evaluate_NoRef_Reported()
+    {
+        var f = Assert.Single(Scan.Text("jobs:\n  a:\n    steps:\n      - uses: actions/checkout\n", _rule));
+        Assert.Contains("no ref", f.Message, StringComparison.Ordinal);
+    }
+}
+
+public class PermissionRuleTests
+{
+    [Fact]
+    public void MissingPermissions_NoTopLevelBlock_Reported()
+    {
+        var f = Assert.Single(Scan.Text("on: push\njobs:\n  a:\n    runs-on: x\n", new MissingPermissionsRule()));
+
+        Assert.Equal("GHA002", f.RuleId);
+        Assert.Equal(Severity.Medium, f.Severity);
+        Assert.Contains("'a'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MissingPermissions_AllJobsDeclare_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: push\njobs:\n  a:\n    permissions: {}\n  b:\n    permissions:\n      contents: read\n", new MissingPermissionsRule()));
+    }
+
+    [Fact]
+    public void MissingPermissions_EmptyTopLevelMap_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: push\npermissions: {}\njobs:\n  a:\n    runs-on: x\n", new MissingPermissionsRule()));
+    }
+
+    [Fact]
+    public void WriteAll_TopAndJobLevel_BothReported()
+    {
+        var findings = Scan.Text("on: push\npermissions: write-all\njobs:\n  a:\n    permissions: write-all\n", new WriteAllPermissionsRule());
+
+        Assert.Equal([2, 5], findings.Select(f => f.Line));
+        Assert.All(findings, f => Assert.Equal("GHA003", f.RuleId));
+    }
+
+    [Fact]
+    public void WriteAll_ReadAll_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: push\npermissions: read-all\njobs: {}\n", new WriteAllPermissionsRule()));
+    }
+}
+
+public class PullRequestTargetCheckoutRuleTests
+{
+    private readonly PullRequestTargetCheckoutRule _rule = new();
+
+    [Fact]
+    public void Evaluate_CheckoutOfHeadSha_ReportsCriticalOnRefLine()
+    {
+        const string yaml = """
+            on: pull_request_target
+            jobs:
+              t:
+                steps:
+                  - uses: actions/checkout@v4
+                    with:
+                      ref: ${{ github.event.pull_request.head.sha }}
+            """;
+
+        var f = Assert.Single(Scan.Text(yaml, _rule));
+        Assert.Equal(Severity.Critical, f.Severity);
+        Assert.Equal(7, f.Line);
+    }
+
+    [Fact]
+    public void Evaluate_PullRequestTrigger_NotReported()
+    {
+        const string yaml = "on: pull_request\njobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n";
+
+        Assert.Empty(Scan.Text(yaml, _rule));
+    }
+
+    [Fact]
+    public void Evaluate_DefaultCheckout_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: [pull_request_target]\njobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n", _rule));
+    }
+
+    [Fact]
+    public void Evaluate_HeadRepositoryInput_Reported()
+    {
+        const string yaml = "on:\n  pull_request_target:\njobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          repository: ${{ github.event.pull_request.head.repo.full_name }}\n";
+
+        Assert.Single(Scan.Text(yaml, _rule));
+    }
+}
+
+public class ScriptInjectionRuleTests
+{
+    private readonly ScriptInjectionRule _rule = new();
+
+    [Fact]
+    public void Evaluate_EventInBlockScript_ReportsExactLine()
+    {
+        const string yaml = """
+            jobs:
+              a:
+                steps:
+                  - name: Greet
+                    run: |
+                      echo start
+                      echo "${{ github.event.issue.title }}"
+            """;
+
+        var f = Assert.Single(Scan.Text(yaml, _rule));
+        Assert.Equal(7, f.Line);
+        Assert.Contains("TITLE", f.Fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Evaluate_HeadRefInlineRun_Reported()
+    {
+        var f = Assert.Single(Scan.Text("jobs:\n  a:\n    steps:\n      - run: git checkout ${{ github.head_ref }}\n", _rule));
+        Assert.Equal(4, f.Line);
+    }
+
+    [Fact]
+    public void Evaluate_SafeContexts_NotReported()
+    {
+        Assert.Empty(Scan.Text("jobs:\n  a:\n    steps:\n      - run: echo ${{ github.sha }} ${{ matrix.os }} \"$TITLE\"\n", _rule));
+    }
+
+    [Fact]
+    public void Evaluate_EventInEnvOnly_NotReported()
+    {
+        const string yaml = "jobs:\n  a:\n    steps:\n      - env:\n          T: ${{ github.event.issue.title }}\n        run: echo \"$T\"\n";
+
+        Assert.Empty(Scan.Text(yaml, _rule));
+    }
+
+    [Fact]
+    public void Evaluate_TwoExpressionsOnOneLine_ReportsBoth()
+    {
+        var findings = Scan.Text("jobs:\n  a:\n    steps:\n      - run: echo ${{ github.event.comment.body }} ${{ github.event.pull_request.title }}\n", _rule);
+
+        Assert.Equal(2, findings.Count);
+    }
+}

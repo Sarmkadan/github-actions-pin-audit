@@ -29,14 +29,21 @@ public static class WorkflowParser
         ArgumentNullException.ThrowIfNull(source);
 
         var stream = new YamlStream();
+        using var reader = new StringReader(source);
+        var parser = new TrackingParser(new Parser(reader));
         try
         {
-            using var reader = new StringReader(source);
-            stream.Load(reader);
+            stream.Load(parser);
         }
         catch (YamlException ex)
         {
             throw new WorkflowParseException($"Invalid YAML: {ex.Message}", ToLine(ex.Start), ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Some malformed inputs make the scanner throw outside YamlException; report the
+            // position just after the last event that parsed successfully.
+            throw new WorkflowParseException("Invalid YAML: unexpected content.", parser.LastLine + 1, ex);
         }
 
         if (stream.Documents.Count == 0)
@@ -206,4 +213,22 @@ public static class WorkflowParser
         node.Style);
 
     private static int ToLine(Mark mark) => (int)Math.Max(1, mark.Line);
+
+    private sealed class TrackingParser(IParser inner) : IParser
+    {
+        public int LastLine { get; private set; }
+
+        public YamlDotNet.Core.Events.ParsingEvent? Current => inner.Current;
+
+        public bool MoveNext()
+        {
+            var moved = inner.MoveNext();
+            if (moved && inner.Current is { } current)
+            {
+                LastLine = ToLine(current.End);
+            }
+
+            return moved;
+        }
+    }
 }

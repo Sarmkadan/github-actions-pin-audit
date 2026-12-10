@@ -1,0 +1,14 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        uses: actions/setup-dotnet@v4 # pinned later
+      - uses: ./local-action
+      - name: Greet
+        run: |
+          echo "start"
+          echo "${{ github.event.issue.title }}"

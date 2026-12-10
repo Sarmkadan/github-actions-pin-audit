@@ -26,6 +26,7 @@ public sealed class RuleRunner
         new UnpinnedActionRule(),
         new MissingPermissionsRule(),
         new WriteAllPermissionsRule(),
+        new InvalidPermissionsRule(),
         new PullRequestTargetCheckoutRule(),
         new ScriptInjectionRule(),
     ];

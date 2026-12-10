@@ -72,7 +72,7 @@ public class OutputTests
         using var doc = JsonDocument.Parse(sw.ToString());
         var run = doc.RootElement.GetProperty("runs")[0];
         Assert.Equal("2.1.0", doc.RootElement.GetProperty("version").GetString());
-        Assert.Equal(5, run.GetProperty("tool").GetProperty("driver").GetProperty("rules").GetArrayLength());
+        Assert.Equal(6, run.GetProperty("tool").GetProperty("driver").GetProperty("rules").GetArrayLength());
         var result = run.GetProperty("results")[0];
         Assert.Equal("error", result.GetProperty("level").GetString());
         var location = result.GetProperty("locations")[0].GetProperty("physicalLocation");

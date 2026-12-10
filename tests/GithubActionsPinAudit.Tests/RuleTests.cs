@@ -99,6 +99,180 @@ public class PermissionRuleTests
     {
         Assert.Empty(Scan.Text("on: push\npermissions: read-all\njobs: {}\n", new WriteAllPermissionsRule()));
     }
+
+    [Fact]
+    public void MissingPermissions_ReportsOnTriggersLine()
+    {
+        var f = Assert.Single(Scan.Text("name: CI\non:\n  push:\njobs:\n  a:\n    runs-on: x\n", new MissingPermissionsRule()));
+
+        Assert.Equal(2, f.Line);
+    }
+
+    [Fact]
+    public void MissingPermissions_NoTriggersKey_ReportsLine1()
+    {
+        var f = Assert.Single(Scan.Text("jobs:\n  a:\n    runs-on: x\n", new MissingPermissionsRule()));
+
+        Assert.Equal(1, f.Line);
+    }
+
+    [Fact]
+    public void MissingPermissions_ReusableCallWithoutPermissions_Reported()
+    {
+        const string yaml = """
+            on: push
+            jobs:
+              a:
+                uses: org/repo/.github/workflows/b.yml@main
+              b:
+                uses: org/repo/.github/workflows/c.yml@main
+                permissions:
+                  contents: read
+            """;
+
+        var f = Assert.Single(Scan.Text(yaml, new MissingPermissionsRule()));
+        Assert.Contains("'a'", f.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("'b'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MissingPermissions_ReusableCallWithJobPermissions_NotReported()
+    {
+        const string yaml = """
+            on: push
+            jobs:
+              call:
+                uses: org/repo/.github/workflows/b.yml@main
+                permissions:
+                  contents: read
+            """;
+
+        Assert.Empty(Scan.Text(yaml, new MissingPermissionsRule()));
+    }
+
+    [Theory]
+    [InlineData("pull_request_target", "contents")]
+    [InlineData("pull_request_target", "packages")]
+    [InlineData("pull_request_target", "actions")]
+    [InlineData("pull_request_target", "id-token")]
+    [InlineData("pull_request_target", "security-events")]
+    [InlineData("pull_request_target", "pull-requests")]
+    [InlineData("issue_comment", "contents")]
+    public void WriteScoped_HighRiskScopeInRiskyTrigger_High(string trigger, string scope)
+    {
+        var f = Assert.Single(Scan.Text($"on: {trigger}\npermissions:\n  {scope}: write\njobs: {{}}\n", new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.High, f.Severity);
+        Assert.Equal(2, f.Line);
+        Assert.Contains($"'{scope}'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WriteScoped_JobLevelHighRiskInRiskyTrigger_HighOnJobLine()
+    {
+        const string yaml = """
+            on: pull_request_target
+            jobs:
+              a:
+                permissions:
+                  contents: write
+                steps: []
+            """;
+
+        var f = Assert.Single(Scan.Text(yaml, new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.High, f.Severity);
+        Assert.Equal(4, f.Line);
+        Assert.Contains("Job 'a'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WriteScoped_HighRiskScopeInPushWorkflow_Low()
+    {
+        var f = Assert.Single(Scan.Text("on: push\npermissions:\n  contents: write\njobs: {}\n", new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.Low, f.Severity);
+        Assert.Equal(2, f.Line);
+    }
+
+    [Fact]
+    public void WriteScoped_LowRiskScopeInRiskyTrigger_Low()
+    {
+        var f = Assert.Single(Scan.Text("on: pull_request_target\npermissions:\n  issues: write\n  contents: read\njobs: {}\n", new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.Low, f.Severity);
+        Assert.Equal(2, f.Line);
+    }
+
+    [Fact]
+    public void WriteScoped_MixedWritesInRiskyTrigger_HighListsEveryWrite()
+    {
+        var f = Assert.Single(Scan.Text("on: pull_request_target\npermissions:\n  issues: write\n  contents: write\njobs: {}\n", new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.High, f.Severity);
+        Assert.Contains("'issues'", f.Message, StringComparison.Ordinal);
+        Assert.Contains("'contents'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WriteScoped_MultipleWritesOutsideRiskyTrigger_SingleLowFinding()
+    {
+        var f = Assert.Single(Scan.Text("on: push\npermissions:\n  issues: write\n  pull-requests: write\njobs: {}\n", new WriteAllPermissionsRule()));
+
+        Assert.Equal(Severity.Low, f.Severity);
+        Assert.Contains("'issues'", f.Message, StringComparison.Ordinal);
+        Assert.Contains("'pull-requests'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WriteScoped_ReadAndNoneOnly_NotReported()
+    {
+        Assert.Empty(Scan.Text("on: pull_request_target\npermissions:\n  contents: read\n  issues: none\njobs: {}\n", new WriteAllPermissionsRule()));
+    }
+}
+
+public class InvalidPermissionsRuleTests
+{
+    private readonly InvalidPermissionsRule _rule = new();
+
+    [Theory]
+    [InlineData("on: push\npermissions: writeall\njobs: {}\n")]
+    [InlineData("on: push\npermissions: read\njobs: {}\n")]
+    [InlineData("on: push\npermissions:\njobs: {}\n")]
+    [InlineData("on: push\npermissions:\n  - contents\njobs: {}\n")]
+    public void Evaluate_InvalidTopLevelValue_ReportsPermissionsLine(string yaml)
+    {
+        var f = Assert.Single(Scan.Text(yaml, _rule));
+
+        Assert.Equal("GHA006", f.RuleId);
+        Assert.Equal(Severity.Medium, f.Severity);
+        Assert.Equal(2, f.Line);
+    }
+
+    [Fact]
+    public void Evaluate_InvalidJobLevelValue_ReportsJobPermissionsLine()
+    {
+        var f = Assert.Single(Scan.Text("on: push\njobs:\n  a:\n    permissions: read\n    steps: []\n", _rule));
+
+        Assert.Equal(4, f.Line);
+        Assert.Contains("Job 'a'", f.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("on: push\npermissions: read-all\njobs: {}\n")]
+    [InlineData("on: push\npermissions: write-all\njobs: {}\n")]
+    [InlineData("on: push\npermissions: {}\njobs: {}\n")]
+    [InlineData("on: push\npermissions:\n  contents: read\njobs: {}\n")]
+    public void Evaluate_ValidValue_NotReported(string yaml)
+    {
+        Assert.Empty(Scan.Text(yaml, _rule));
+    }
+
+    [Fact]
+    public void DefaultRules_IncludesGha006()
+    {
+        Assert.Contains(RuleRunner.DefaultRules(), r => r.Id == "GHA006");
+    }
 }
 
 public class PullRequestTargetCheckoutRuleTests

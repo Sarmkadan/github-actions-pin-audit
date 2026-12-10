@@ -53,21 +53,24 @@ public sealed partial class ScriptInjectionRule : IRule
                     continue;
                 }
 
-                var lines = step.Run.Value.Split('\n');
-                for (var i = 0; i < lines.Length; i++)
+                // Expressions are searched for in the raw source so the reported line is exact even when the
+                // scalar is folded, multi-line, or has leading blank lines or an indentation indicator.
+                var run = step.Run;
+                var cursor = run.StartIndex;
+                foreach (Match expr in ExpressionPattern().Matches(run.Value))
                 {
-                    foreach (Match expr in ExpressionPattern().Matches(lines[i]))
-                    {
-                        var source = ReferencesIn(expr.Groups["body"].Value, workflowInputs).MaxBy(s => s.Severity);
-                        if (source is null)
-                        {
-                            continue;
-                        }
+                    var line = run.TryFindLine(document.Source, expr.Value, cursor, out var matchEnd) ?? run.Line;
+                    cursor = matchEnd;
 
-                        yield return new Finding(Id, source.Severity, document.File, step.Run.SourceLineOf(i),
-                            $"'{expr.Value}' expands {source.Subject} into the shell script of job '{job.Id}' step '{step.Label}'. {source.Impact}",
-                            $"Pass it through an environment variable: env: {source.EnvName}: {expr.Value} and use \"${source.EnvName}\" in the script.");
+                    var source = ReferencesIn(expr.Groups["body"].Value, workflowInputs).MaxBy(s => s.Severity);
+                    if (source is null)
+                    {
+                        continue;
                     }
+
+                    yield return new Finding(Id, source.Severity, document.File, line,
+                        $"'{expr.Value}' expands {source.Subject} into the shell script of job '{job.Id}' step '{step.Label}'. {source.Impact}",
+                        $"Pass it through an environment variable: env: {source.EnvName}: {expr.Value} and use \"${source.EnvName}\" in the script.");
                 }
             }
         }

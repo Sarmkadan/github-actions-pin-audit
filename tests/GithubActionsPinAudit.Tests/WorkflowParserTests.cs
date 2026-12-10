@@ -87,6 +87,46 @@ public class WorkflowParserTests
 
         var run = doc.Jobs[0].Steps[0].Run!;
         Assert.Equal(4, run.Line);
-        Assert.Equal(6, run.SourceLineOf(1));
+        Assert.Equal(6, run.TryFindLine(doc.Source, "two", run.StartIndex, out _));
+    }
+
+    [Fact]
+    public void TryFindLine_FoldedRun_ReturnsSourceLineOfJoinedText()
+    {
+        var doc = WorkflowParser.Parse("x.yml", "jobs:\n  a:\n    steps:\n      - run: >\n          one\n          two\n");
+
+        var run = doc.Jobs[0].Steps[0].Run!;
+        Assert.Equal(5, run.TryFindLine(doc.Source, "one", run.StartIndex, out _));
+        Assert.Equal(6, run.TryFindLine(doc.Source, "two", run.StartIndex, out _));
+    }
+
+    [Fact]
+    public void TryFindLine_CrlfSource_CountsLinesByLineFeed()
+    {
+        var doc = WorkflowParser.Parse("x.yml", "jobs:\r\n  a:\r\n    steps:\r\n      - run: |\r\n          one\r\n          two\r\n");
+
+        var run = doc.Jobs[0].Steps[0].Run!;
+        Assert.Equal(6, run.TryFindLine(doc.Source, "two", run.StartIndex, out _));
+    }
+
+    [Fact]
+    public void TryFindLine_RepeatedText_AdvancesWithMatchEnd()
+    {
+        var doc = WorkflowParser.Parse("x.yml", "jobs:\n  a:\n    steps:\n      - run: >\n          same\n          same\n");
+
+        var run = doc.Jobs[0].Steps[0].Run!;
+        var first = run.TryFindLine(doc.Source, "same", run.StartIndex, out var end);
+        var second = run.TryFindLine(doc.Source, "same", end, out _);
+
+        Assert.Equal([5, 6], [first, second]);
+    }
+
+    [Fact]
+    public void TryFindLine_TextOutsideScalar_ReturnsNull()
+    {
+        var doc = WorkflowParser.Parse("x.yml", "jobs:\n  a:\n    steps:\n      - name: other\n        run: echo one\n");
+
+        var run = doc.Jobs[0].Steps[0].Run!;
+        Assert.Null(run.TryFindLine(doc.Source, "other", run.StartIndex, out _));
     }
 }

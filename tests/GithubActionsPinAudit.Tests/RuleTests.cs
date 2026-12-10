@@ -197,6 +197,92 @@ public class ScriptInjectionRuleTests
         Assert.Equal(2, findings.Count);
     }
 
+    [Fact]
+    public void Evaluate_FoldedRun_ReportsExpressionSourceLine()
+    {
+        const string yaml = """
+            jobs:
+              a:
+                steps:
+                  - run: >
+                      echo one
+                      echo two
+                      echo "${{ github.event.issue.title }}"
+            """;
+
+        Assert.Equal(7, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
+    [Fact]
+    public void Evaluate_RepeatedExpressionInFoldedRun_ReportsEachSourceLine()
+    {
+        const string yaml = """
+            jobs:
+              a:
+                steps:
+                  - run: >
+                      echo ${{ github.event.issue.title }}
+                      echo ${{ github.event.issue.title }}
+            """;
+
+        var findings = Scan.Text(yaml, _rule);
+
+        Assert.Equal([5, 6], findings.Select(f => f.Line));
+    }
+
+    [Fact]
+    public void Evaluate_StripLiteralRun_ReportsExpressionSourceLine()
+    {
+        const string yaml = """
+            jobs:
+              a:
+                steps:
+                  - run: |-
+                      echo one
+                      echo "${{ github.event.issue.title }}"
+            """;
+
+        Assert.Equal(6, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
+    [Fact]
+    public void Evaluate_MultiLineDoubleQuotedRun_ReportsExpressionSourceLine()
+    {
+        const string yaml = """
+            jobs:
+              a:
+                steps:
+                  - run: "echo one
+                      echo ${{ github.event.issue.title }}"
+            """;
+
+        Assert.Equal(5, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
+    [Fact]
+    public void Evaluate_CrlfLineEndings_ReportsExpressionSourceLine()
+    {
+        const string yaml = "jobs:\r\n  a:\r\n    steps:\r\n      - run: |\r\n          echo one\r\n          echo \"${{ github.event.issue.title }}\"\r\n";
+
+        Assert.Equal(6, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
+    [Fact]
+    public void Evaluate_BlockWithLeadingEmptyLines_ReportsExpressionSourceLine()
+    {
+        const string yaml = "jobs:\n  a:\n    steps:\n      - run: |\n\n\n          echo one\n          echo \"${{ github.event.issue.title }}\"\n";
+
+        Assert.Equal(8, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
+    [Fact]
+    public void Evaluate_BlockWithIndentationIndicatorAndLeadingEmptyLine_ReportsExpressionSourceLine()
+    {
+        const string yaml = "jobs:\n  a:\n    steps:\n      - run: |2\n\n          echo one\n          echo \"${{ github.event.issue.title }}\"\n";
+
+        Assert.Equal(7, Assert.Single(Scan.Text(yaml, _rule)).Line);
+    }
+
     [Theory]
     [InlineData("${{ github.event.issue.title }}", "High")]
     [InlineData("${{github.event.issue.title}}", "High")]

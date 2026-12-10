@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using YamlDotNet.Core;
 
 namespace GithubActionsPinAudit.Model;
@@ -14,12 +15,37 @@ namespace GithubActionsPinAudit.Model;
 public sealed record YamlValue(string Value, int Line, int Column, int StartIndex, int EndIndex, ScalarStyle Style)
 {
     /// <summary>
-    /// Maps a line offset inside the scalar value to the source line number.
-    /// Block scalars (<c>|</c> and <c>&gt;</c>) start their content on the line after the indicator.
+    /// Finds <paramref name="text"/> in the raw source span of this scalar and returns the 1-based source line
+    /// of its first character. Any whitespace run in <paramref name="text"/> matches any whitespace run in the
+    /// source, so text joined by folding or by a multi-line plain or quoted scalar still matches.
     /// </summary>
-    public int SourceLineOf(int lineOffsetInValue)
+    /// <param name="source">The full source text the scalar was parsed from (<see cref="WorkflowDocument.Source"/>).</param>
+    /// <param name="text">Text to locate, such as a <c>${{ ... }}</c> expression taken from <see cref="Value"/>.</param>
+    /// <param name="searchFrom">Source offset to start searching at; <see cref="StartIndex"/> for the first search.
+    /// Must lie within the span.</param>
+    /// <param name="matchEnd">Source offset just past the match when found, otherwise <paramref name="searchFrom"/>.
+    /// Pass it as the next <paramref name="searchFrom"/> to locate repeated occurrences in order.</param>
+    /// <returns>The line of the match, or <c>null</c> when <paramref name="text"/> is not in the span.</returns>
+    public int? TryFindLine(string source, string text, int searchFrom, out int matchEnd)
     {
-        var isBlock = Style is ScalarStyle.Literal or ScalarStyle.Folded;
-        return Line + lineOffsetInValue + (isBlock ? 1 : 0);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(text);
+
+        matchEnd = searchFrom;
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0 || searchFrom < StartIndex || searchFrom > EndIndex || EndIndex > source.Length)
+        {
+            return null;
+        }
+
+        var pattern = string.Join(@"\s+", words.Select(Regex.Escape));
+        var match = new Regex(pattern, RegexOptions.CultureInvariant).Match(source, searchFrom, EndIndex - searchFrom);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        matchEnd = match.Index + match.Length;
+        return source.AsSpan(0, match.Index).Count('\n') + 1;
     }
 }

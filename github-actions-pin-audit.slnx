@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/GithubActionsPinAudit/">
+    <Project Path="src/GithubActionsPinAudit/GithubActionsPinAudit.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/GithubActionsPinAudit.Tests/">
+    <Project Path="tests/GithubActionsPinAudit.Tests/GithubActionsPinAudit.Tests.csproj" />
+  </Folder>
+</Solution>

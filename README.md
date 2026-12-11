@@ -54,7 +54,7 @@ gha-audit scan . --format json
 `scan` looks in `<dir>/.github/workflows`; if that folder does not exist it scans every
 `.yml`/`.yaml` file below `<dir>`.
 
-Exit codes: `0` success, `1` findings at or above `--fail-on` (or unresolved pins), `2` usage or input error.
+Exit codes: `0` success, `1` findings at or above `--fail-on` (or unresolved pins), `2` usage or input error, `3` unexpected internal error (set `GHA_AUDIT_DEBUG=1` to print the stack trace to stderr).
 
 ### Pinning
 

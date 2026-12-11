@@ -8,7 +8,8 @@ namespace GithubActionsPinAudit.Cli;
 
 /// <summary>
 /// Entry point logic, separated from <c>Main</c> for testing. Exit codes: 0 ok, 1 findings at or
-/// above <c>--fail-on</c> (or unresolved pins), 2 usage or input error.
+/// above <c>--fail-on</c> (or unresolved pins), 2 usage or input error, 3 unexpected internal error
+/// (set <c>GHA_AUDIT_DEBUG=1</c> to include the exception stack trace on stderr).
 /// </summary>
 public static class CliApp
 {
@@ -33,7 +34,8 @@ public static class CliApp
         ArgumentNullException.ThrowIfNull(stdout);
         ArgumentNullException.ThrowIfNull(stderr);
 
-        if (args.Count == 1 && args[0] is "-h" or "--help" or "help")
+        var beforeEndOfOptions = args.TakeWhile(a => a != "--");
+        if ((args.Count == 1 && args[0] == "help") || beforeEndOfOptions.Any(a => a is "-h" or "--help"))
         {
             stdout.WriteLine(Usage);
             return 0;
@@ -63,10 +65,20 @@ public static class CliApp
                 ? Scan(options, stdout, stderr)
                 : Pin(options, stdout, stderr, resolverOverride);
         }
-        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or FormatException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             stderr.WriteLine($"error: {ex.Message}");
             return 2;
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"internal error: {ex.GetType().Name}: {ex.Message}");
+            if (Environment.GetEnvironmentVariable("GHA_AUDIT_DEBUG") == "1")
+            {
+                stderr.WriteLine(ex.ToString());
+            }
+
+            return 3;
         }
     }
 

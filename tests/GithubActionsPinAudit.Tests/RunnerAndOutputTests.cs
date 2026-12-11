@@ -45,8 +45,8 @@ public class RuleRunnerTests
     public void DiscoverWorkflows_WithoutGithubDir_ScansYamlRecursively()
     {
         using var dir = new TempDir();
-        dir.Write("a/one.yml", "on: push\n");
-        dir.Write("b/two.yaml", "on: push\n");
+        dir.Write("a/one.yml", "on: push\njobs: {}\n");
+        dir.Write("b/two.yaml", "on: push\njobs: {}\n");
         dir.Write("readme.txt", "x");
 
         Assert.Equal(2, RuleRunner.DiscoverWorkflows(dir.Path).Count);

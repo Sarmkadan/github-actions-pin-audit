@@ -120,6 +120,7 @@ public static class CliApp
 
         var pinned = 0;
         var unresolved = 0;
+        var skipped = 0;
         foreach (var path in RuleRunner.DiscoverWorkflows(options.Directory))
         {
             var relative = Path.GetRelativePath(options.Directory, path).Replace('\\', '/');
@@ -132,6 +133,7 @@ public static class CliApp
             }
             catch (WorkflowParseException ex)
             {
+                skipped++;
                 stderr.WriteLine($"{relative}:{ex.Line}: skipped, {ex.Message}");
                 continue;
             }
@@ -156,8 +158,8 @@ public static class CliApp
             }
         }
 
-        stdout.WriteLine($"{pinned} reference(s) pinned{(options.DryRun ? " (dry run)" : string.Empty)}, {unresolved} unresolved.");
-        return unresolved > 0 ? 1 : 0;
+        stdout.WriteLine($"{pinned} reference(s) pinned{(options.DryRun ? " (dry run)" : string.Empty)}, {unresolved} unresolved.{(skipped > 0 ? $" {skipped} file(s) skipped (invalid YAML)." : string.Empty)}");
+        return unresolved > 0 || skipped > 0 ? 1 : 0;
     }
 
     /// <summary>

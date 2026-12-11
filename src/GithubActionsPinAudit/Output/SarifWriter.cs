@@ -36,19 +36,13 @@ public static class SarifWriter
             json.WriteStartArray("rules");
             foreach (var rule in rules)
             {
-                json.WriteStartObject();
-                json.WriteString("id", rule.Id);
-                json.WriteString("name", rule.Name);
-                json.WriteStartObject("shortDescription");
-                json.WriteString("text", rule.Description);
-                json.WriteEndObject();
-                json.WriteStartObject("defaultConfiguration");
-                json.WriteString("level", ToLevel(rule.DefaultSeverity));
-                json.WriteEndObject();
-                json.WriteStartObject("properties");
-                json.WriteString("security-severity", SecuritySeverity(rule.DefaultSeverity));
-                json.WriteEndObject();
-                json.WriteEndObject();
+                WriteRuleDescriptor(json, rule.Id, rule.Name, rule.Description, rule.DefaultSeverity);
+            }
+
+            // Parse errors are reported under GHA000, which is not part of the rule list; declare it when used.
+            if (findings.Any(f => f.RuleId == RuleRunner.ParseErrorRuleId) && !rules.Any(r => r.Id == RuleRunner.ParseErrorRuleId))
+            {
+                WriteRuleDescriptor(json, RuleRunner.ParseErrorRuleId, "parse-error", "Workflow file that is not valid YAML.", Severity.High);
             }
 
             json.WriteEndArray();
@@ -86,6 +80,23 @@ public static class SarifWriter
         }
 
         writer.WriteLine(System.Text.Encoding.UTF8.GetString(stream.ToArray()));
+    }
+
+    private static void WriteRuleDescriptor(Utf8JsonWriter json, string id, string name, string description, Severity severity)
+    {
+        json.WriteStartObject();
+        json.WriteString("id", id);
+        json.WriteString("name", name);
+        json.WriteStartObject("shortDescription");
+        json.WriteString("text", description);
+        json.WriteEndObject();
+        json.WriteStartObject("defaultConfiguration");
+        json.WriteString("level", ToLevel(severity));
+        json.WriteEndObject();
+        json.WriteStartObject("properties");
+        json.WriteString("security-severity", SecuritySeverity(severity));
+        json.WriteEndObject();
+        json.WriteEndObject();
     }
 
     /// <summary>Maps a severity to a SARIF result level.</summary>

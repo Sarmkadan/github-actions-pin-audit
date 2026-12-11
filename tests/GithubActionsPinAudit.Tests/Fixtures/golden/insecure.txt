@@ -1,0 +1,15 @@
+.github/workflows/ci.yml:2: medium GHA002 No top-level 'permissions' block; job(s) 'build' inherit the repository default token scope.
+    fix: Add 'permissions: contents: read' at the top level and grant extra scopes per job.
+.github/workflows/ci.yml:7: high GHA001 'actions/checkout@v4' in job 'build' step 'actions/checkout@v4' uses mutable ref 'v4'; a moved tag or compromised branch changes the code that runs.
+    fix: Pin to a full commit SHA: actions/checkout@<40-char-sha> # v4 (try 'gha-audit pin').
+.github/workflows/ci.yml:9: high GHA001 'actions/setup-dotnet@v4' in job 'build' step 'Setup' uses mutable ref 'v4'; a moved tag or compromised branch changes the code that runs.
+    fix: Pin to a full commit SHA: actions/setup-dotnet@<40-char-sha> # v4 (try 'gha-audit pin').
+.github/workflows/ci.yml:14: high GHA005 '${{ github.event.issue.title }}' expands untrusted 'github.event.issue.title' into the shell script of job 'build' step 'Greet'. Crafted input can execute commands.
+    fix: Pass it through an environment variable: env: TITLE: ${{ github.event.issue.title }} and use "$TITLE" in the script.
+.github/workflows/prt.yml:5: high GHA003 Top-level 'permissions: write-all' gives every job a token that can push code, publish releases and edit settings.
+    fix: Replace 'write-all' with the minimal scopes needed, e.g. 'contents: read'.
+.github/workflows/prt.yml:12: critical GHA004 Job 'test' checks out the pull request head ('${{ github.event.pull_request.head.sha }}') in a pull_request_target workflow; fork code runs with secrets and a write token.
+    fix: Use the 'pull_request' trigger for untrusted code, or split into a pull_request build and a workflow_run job that never executes PR code.
+.github/workflows/prt.yml:13: high GHA005 '${{ github.head_ref }}' expands untrusted 'github.head_ref' into the shell script of job 'test' step 'step #2'. Crafted input can execute commands.
+    fix: Pass it through an environment variable: env: HEAD_REF: ${{ github.head_ref }} and use "$HEAD_REF" in the script.
+7 finding(s) in 2 workflow file(s) (1 critical, 5 high, 1 medium).

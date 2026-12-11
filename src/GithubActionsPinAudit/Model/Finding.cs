@@ -34,11 +34,37 @@ public static class SeverityParser
     public static bool TryParse(string? text, out Severity severity)
     {
         severity = Severity.Note;
-        if (string.IsNullOrWhiteSpace(text) || int.TryParse(text, out _))
+        var name = text?.Trim();
+        if (string.Equals(name, "note", StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            severity = Severity.Note;
+            return true;
         }
 
-        return Enum.TryParse(text.Trim(), ignoreCase: true, out severity) && Enum.IsDefined(severity);
+        if (string.Equals(name, "low", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = Severity.Low;
+            return true;
+        }
+
+        if (string.Equals(name, "medium", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = Severity.Medium;
+            return true;
+        }
+
+        if (string.Equals(name, "high", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = Severity.High;
+            return true;
+        }
+
+        if (string.Equals(name, "critical", StringComparison.OrdinalIgnoreCase))
+        {
+            severity = Severity.Critical;
+            return true;
+        }
+
+        return false;
     }
 }

@@ -67,22 +67,32 @@ public static class CliParser
         string? lockFile = null;
         string? output = null;
         var dryRun = false;
+        var endOfOptions = false;
 
         for (var i = 1; i < args.Count; i++)
         {
-            var arg = args[i];
-            switch (arg)
+            var raw = args[i];
+            if (!endOfOptions && raw == "--")
+            {
+                endOfOptions = true;
+                continue;
+            }
+
+            var arg = raw;
+            string? inline = null;
+            if (!endOfOptions && raw.StartsWith("--", StringComparison.Ordinal) && raw.IndexOf('=') is > 0 and var eq)
+            {
+                arg = raw[..eq];
+                inline = raw[(eq + 1)..];
+            }
+
+            switch (endOfOptions ? null : arg)
             {
                 case "--format" when command == "scan":
-                    var f = Value(args, ref i, arg);
-                    if (!Enum.TryParse(f, ignoreCase: true, out format) || int.TryParse(f, out _))
-                    {
-                        throw new CliUsageException($"Unknown format '{f}'. Use text, json or sarif.");
-                    }
-
+                    format = ParseFormat(Value(args, ref i, arg, inline));
                     break;
                 case "--fail-on" when command == "scan":
-                    var s = Value(args, ref i, arg);
+                    var s = Value(args, ref i, arg, inline);
                     if (string.Equals(s, "none", StringComparison.OrdinalIgnoreCase))
                     {
                         failOn = null;
@@ -98,10 +108,10 @@ public static class CliParser
 
                     break;
                 case "--output" or "-o" when command == "scan":
-                    output = Value(args, ref i, arg);
+                    output = Value(args, ref i, arg, inline);
                     break;
                 case "--resolver" when command == "pin":
-                    resolver = Value(args, ref i, arg);
+                    resolver = Value(args, ref i, arg, inline);
                     if (resolver != "offline-lockfile")
                     {
                         throw new CliUsageException($"Unknown resolver '{resolver}'. v0.1 supports only offline-lockfile.");
@@ -109,23 +119,28 @@ public static class CliParser
 
                     break;
                 case "--lockfile" when command == "pin":
-                    lockFile = Value(args, ref i, arg);
+                    lockFile = Value(args, ref i, arg, inline);
                     break;
                 case "--dry-run" when command == "pin":
+                    if (inline is not null)
+                    {
+                        throw new CliUsageException("Option '--dry-run' does not take a value.");
+                    }
+
                     dryRun = true;
                     break;
                 default:
-                    if (arg.StartsWith('-'))
+                    if (!endOfOptions && raw.StartsWith('-'))
                     {
-                        throw new CliUsageException($"Unknown option '{arg}' for '{command}'.");
+                        throw new CliUsageException($"Unknown option '{raw}' for '{command}'.");
                     }
 
                     if (directory is not null)
                     {
-                        throw new CliUsageException($"Unexpected argument '{arg}'.");
+                        throw new CliUsageException($"Unexpected argument '{raw}'.");
                     }
 
-                    directory = arg;
+                    directory = raw;
                     break;
             }
         }
@@ -143,8 +158,29 @@ public static class CliParser
         };
     }
 
-    private static string Value(IReadOnlyList<string> args, ref int i, string name)
+    private static OutputFormat ParseFormat(string value)
     {
+        var names = Enum.GetNames<OutputFormat>();
+        var match = names.FirstOrDefault(n => string.Equals(n, value, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            return Enum.Parse<OutputFormat>(match);
+        }
+
+        var choices = names.Select(n => n.ToLowerInvariant()).ToArray();
+        var list = choices.Length == 1
+            ? choices[0]
+            : $"{string.Join(", ", choices.SkipLast(1))} or {choices[^1]}";
+        throw new CliUsageException($"Unknown format '{value}'. Use {list}.");
+    }
+
+    private static string Value(IReadOnlyList<string> args, ref int i, string name, string? inline)
+    {
+        if (inline is not null)
+        {
+            return inline;
+        }
+
         if (i + 1 >= args.Count)
         {
             throw new CliUsageException($"Option '{name}' needs a value.");

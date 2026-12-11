@@ -13,6 +13,12 @@ public sealed class LockFileResolver : IShaResolver
     /// <summary>Default lock file location, relative to the scanned root.</summary>
     public const string DefaultFileName = ".github/actions-lock.json";
 
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
     private readonly Dictionary<string, string> _entries;
 
     /// <summary>Creates a resolver from in-memory entries.</summary>
@@ -28,12 +34,31 @@ public sealed class LockFileResolver : IShaResolver
                 throw new FormatException($"Lock file key '{key}' must look like owner/repo@ref.");
             }
 
+            // Keys copied from a workflow may name a sub-path action (owner/repo/path@ref); the lookup is by owner/repo.
+            var segments = key[..at].Split('/');
+            if (segments.Length < 2 || string.IsNullOrWhiteSpace(segments[0]) || string.IsNullOrWhiteSpace(segments[1]))
+            {
+                throw new FormatException($"Lock file key '{key}' must look like owner/repo@ref.");
+            }
+
+            if (string.IsNullOrEmpty(sha))
+            {
+                throw new FormatException($"Lock file entry '{key}' has no SHA.");
+            }
+
             if (!ActionRef.IsFullSha(sha))
             {
                 throw new FormatException($"Lock file entry '{key}' has '{sha}', which is not a 40-character commit SHA.");
             }
 
-            _entries[Normalize(key[..at], key[(at + 1)..])] = sha.ToLowerInvariant();
+            var normalized = Normalize($"{segments[0]}/{segments[1]}", key[(at + 1)..]);
+            var lowered = sha.ToLowerInvariant();
+            if (_entries.TryGetValue(normalized, out var existing) && existing != lowered)
+            {
+                throw new FormatException($"Lock file key '{key}' conflicts with an earlier entry for the same action: '{existing}' and '{lowered}'.");
+            }
+
+            _entries[normalized] = lowered;
         }
     }
 
@@ -53,7 +78,7 @@ public sealed class LockFileResolver : IShaResolver
         Dictionary<string, string>? entries;
         try
         {
-            entries = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
+            entries = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path), ReadOptions);
         }
         catch (JsonException ex)
         {

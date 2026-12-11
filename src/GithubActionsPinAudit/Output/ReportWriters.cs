@@ -17,8 +17,8 @@ public static class TextReportWriter
         foreach (var f in findings)
         {
             writer.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{f.File}:{f.Line}: {f.Severity.ToString().ToLowerInvariant()} {f.RuleId} {f.Message}"));
-            writer.WriteLine($"    fix: {f.Fix}");
+                $"{TerminalText.Escape(f.File)}:{f.Line}: {f.Severity.ToString().ToLowerInvariant()} {f.RuleId} {TerminalText.Escape(f.Message)}"));
+            writer.WriteLine($"    fix: {TerminalText.Escape(f.Fix)}");
         }
 
         var bySeverity = findings.GroupBy(f => f.Severity)

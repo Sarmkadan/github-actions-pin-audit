@@ -20,13 +20,29 @@ public sealed class WorkflowParseException(string message, int line, Exception? 
 public static class WorkflowParser
 {
     /// <summary>
+    /// Maximum depth of nested mappings and sequences. Deeper input is rejected before the YAML
+    /// tree is built, so hostile input cannot overflow the stack.
+    /// </summary>
+    public const int MaxNestingDepth = 100;
+
+    /// <summary>
+    /// Maximum source length in characters. Longer input is rejected by <see cref="Parse"/> before any parsing.
+    /// </summary>
+    public const int MaxSourceLength = 4 * 1024 * 1024;
+
+    /// <summary>
     /// Parses workflow YAML.
     /// </summary>
-    /// <exception cref="WorkflowParseException">The text is not valid YAML or not a mapping.</exception>
+    /// <exception cref="WorkflowParseException">The text is not valid YAML or not a mapping, is longer than <see cref="MaxSourceLength"/>, or nests deeper than <see cref="MaxNestingDepth"/>.</exception>
     public static WorkflowDocument Parse(string file, string source)
     {
         ArgumentNullException.ThrowIfNull(file);
         ArgumentNullException.ThrowIfNull(source);
+
+        if (source.Length > MaxSourceLength)
+        {
+            throw new WorkflowParseException($"Workflow is larger than {MaxSourceLength} characters and was not parsed.", 1);
+        }
 
         var documents = ParseAll(file, source);
         return documents.Count == 0 ? new WorkflowDocument { File = file, Source = source } : documents[0];
@@ -235,6 +251,8 @@ public static class WorkflowParser
 
     private sealed class TrackingParser(IParser inner) : IParser
     {
+        private int _depth;
+
         public int LastLine { get; private set; }
 
         public YamlDotNet.Core.Events.ParsingEvent? Current => inner.Current;
@@ -245,6 +263,20 @@ public static class WorkflowParser
             if (moved && inner.Current is { } current)
             {
                 LastLine = ToLine(current.End);
+                switch (current)
+                {
+                    case YamlDotNet.Core.Events.MappingStart or YamlDotNet.Core.Events.SequenceStart:
+                        if (++_depth > MaxNestingDepth)
+                        {
+                            // Thrown while the event is pulled, so YamlStream never recurses past the limit.
+                            throw new WorkflowParseException($"YAML is nested deeper than {MaxNestingDepth} levels.", ToLine(current.Start));
+                        }
+
+                        break;
+                    case YamlDotNet.Core.Events.MappingEnd or YamlDotNet.Core.Events.SequenceEnd:
+                        _depth--;
+                        break;
+                }
             }
 
             return moved;

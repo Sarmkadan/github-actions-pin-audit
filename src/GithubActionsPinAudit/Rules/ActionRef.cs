@@ -22,7 +22,7 @@ public sealed partial record ActionRef(string Owner, string Repo, string Path, s
     public bool IsPinned => IsFullSha(Ref);
 
     /// <summary>True when <paramref name="value"/> is a full lowercase or uppercase hex commit SHA.</summary>
-    public static bool IsFullSha(string value) => ShaPattern().IsMatch(value);
+    public static bool IsFullSha(string? value) => value is not null && ShaPattern().IsMatch(value);
 
     /// <summary>
     /// Parses a remote action reference. Local (<c>./</c>) and <c>docker://</c> references return false.
@@ -49,6 +49,6 @@ public sealed partial record ActionRef(string Owner, string Repo, string Path, s
         return true;
     }
 
-    [GeneratedRegex("^[0-9a-fA-F]{40}$")]
+    [GeneratedRegex(@"\A[0-9a-fA-F]{40}\z")]
     private static partial Regex ShaPattern();
 }

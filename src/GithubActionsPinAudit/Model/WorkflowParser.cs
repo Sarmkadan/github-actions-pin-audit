@@ -117,7 +117,7 @@ public static class WorkflowParser
         {
             YamlScalarNode s when !string.IsNullOrEmpty(s.Value) => [s.Value],
             YamlSequenceNode seq => seq.Children.OfType<YamlScalarNode>().Select(s => s.Value ?? string.Empty).ToList(),
-            YamlMappingNode map => map.Children.Keys.OfType<YamlScalarNode>().Select(s => s.Value ?? string.Empty).ToList(),
+            YamlMappingNode map => Entries(map).Select(e => e.Key).OfType<YamlScalarNode>().Select(s => s.Value ?? string.Empty).ToList(),
             _ => new List<string>(),
         };
         return (triggers, ToLine(key.Start));
@@ -147,7 +147,7 @@ public static class WorkflowParser
                 return new PermissionSpec(kind, line, empty);
             case YamlMappingNode map:
                 var scopes = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var (k, v) in map.Children)
+                foreach (var (k, v) in Entries(map))
                 {
                     if (k is YamlScalarNode ks && v is YamlScalarNode vs && ks.Value is not null)
                     {
@@ -169,7 +169,7 @@ public static class WorkflowParser
             return jobs;
         }
 
-        foreach (var (keyNode, valueNode) in jobsMap.Children)
+        foreach (var (keyNode, valueNode) in Entries(jobsMap))
         {
             if (keyNode is not YamlScalarNode key || valueNode is not YamlMappingNode job)
             {
@@ -203,7 +203,7 @@ public static class WorkflowParser
         var with = new Dictionary<string, YamlValue>(StringComparer.Ordinal);
         if (FindEntry(step, "with") is { Value: YamlMappingNode withMap })
         {
-            foreach (var (k, v) in withMap.Children)
+            foreach (var (k, v) in Entries(withMap))
             {
                 if (k is YamlScalarNode ks && ks.Value is not null && v is YamlScalarNode vs)
                 {
@@ -228,7 +228,7 @@ public static class WorkflowParser
 
     private static (YamlScalarNode Key, YamlNode Value)? FindEntry(YamlMappingNode map, string key)
     {
-        foreach (var (k, v) in map.Children)
+        foreach (var (k, v) in Entries(map))
         {
             if (k is YamlScalarNode scalar && string.Equals(scalar.Value, key, StringComparison.Ordinal))
             {
@@ -238,6 +238,82 @@ public static class WorkflowParser
 
         return null;
     }
+
+    /// <summary>
+    /// Entries of a mapping with YAML merge keys (<c>&lt;&lt;: *anchor</c>) expanded. Explicit keys come first and
+    /// hide merged keys of the same name; merged mappings contribute in source order, so an earlier one wins.
+    /// </summary>
+    private static List<(YamlNode Key, YamlNode Value)> Entries(YamlMappingNode map) =>
+        Entries(map, new HashSet<YamlMappingNode>(ReferenceEqualityComparer.Instance), 0);
+
+    private static List<(YamlNode Key, YamlNode Value)> Entries(YamlMappingNode map, HashSet<YamlMappingNode> visited, int depth)
+    {
+        var entries = new List<(YamlNode Key, YamlNode Value)>();
+        if (!visited.Add(map))
+        {
+            // Cyclic or repeated merge: every key it could contribute is already present or already hidden.
+            return entries;
+        }
+
+        if (depth > MaxNestingDepth)
+        {
+            throw new WorkflowParseException($"YAML merge keys nest deeper than {MaxNestingDepth} levels.", ToLine(map.Start));
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (k, v) in map.Children)
+        {
+            if (IsMergeKey(k))
+            {
+                continue;
+            }
+
+            entries.Add((k, v));
+            if (k is YamlScalarNode { Value: not null } scalar)
+            {
+                seen.Add(scalar.Value);
+            }
+        }
+
+        foreach (var source in MergeSources(map))
+        {
+            foreach (var (k, v) in Entries(source, visited, depth + 1))
+            {
+                if (k is not YamlScalarNode { Value: not null } scalar || seen.Add(scalar.Value))
+                {
+                    entries.Add((k, v));
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    private static IEnumerable<YamlMappingNode> MergeSources(YamlMappingNode map)
+    {
+        foreach (var (k, v) in map.Children)
+        {
+            if (!IsMergeKey(k))
+            {
+                continue;
+            }
+
+            if (v is YamlMappingNode single)
+            {
+                yield return single;
+            }
+            else if (v is YamlSequenceNode seq)
+            {
+                foreach (var item in seq.Children.OfType<YamlMappingNode>())
+                {
+                    yield return item;
+                }
+            }
+        }
+    }
+
+    // The merge key is the plain scalar "<<" (YAML 1.1 merge type); a quoted "<<" is an ordinary key.
+    private static bool IsMergeKey(YamlNode key) => key is YamlScalarNode { Value: "<<", Style: ScalarStyle.Plain };
 
     private static YamlValue ToValue(YamlScalarNode node) => new(
         node.Value ?? string.Empty,

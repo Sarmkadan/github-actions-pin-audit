@@ -1,0 +1,37 @@
+name: Anchors and aliases
+
+on:
+  push:
+    branches: &default-branches [main, "release/*"]
+  pull_request:
+    branches: *default-branches
+
+env: &common-env
+  NODE_ENV: test
+  CI: "true"
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    env: *common-env
+    permissions: &read-only
+      contents: read
+    steps:
+      - &checkout-step
+        name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: npm ci
+      - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    env: *common-env
+    permissions: *read-only
+    steps:
+      - *checkout-step
+      - run: npm run e2e

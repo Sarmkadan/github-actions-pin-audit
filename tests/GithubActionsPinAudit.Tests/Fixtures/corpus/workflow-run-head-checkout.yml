@@ -1,0 +1,22 @@
+name: Build PR preview
+
+on:
+  workflow_run:
+    workflows: [PR build]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  preview:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - run: npm ci && npm run build:preview
+      - name: Comment link
+        run: gh pr comment "${{ github.event.workflow_run.pull_requests[0].number }}" --body "Preview built"

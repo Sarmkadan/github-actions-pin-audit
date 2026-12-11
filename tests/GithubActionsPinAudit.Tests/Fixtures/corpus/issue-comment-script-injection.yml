@@ -1,0 +1,23 @@
+name: Slash commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  ack:
+    if: startsWith(github.event.comment.body, '/ack')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - name: Echo command
+        run: |
+          echo "Issue #${{ github.event.issue.number }}"
+          echo "Comment: ${{ github.event.comment.body }}"
+          echo "Author: ${{ github.event.comment.user.login }}"
+      - name: Record title
+        run: ./scripts/record.sh "${{ github.event.issue.title }}"

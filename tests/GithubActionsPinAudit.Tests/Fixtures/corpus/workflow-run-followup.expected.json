@@ -1,0 +1,7 @@
+[
+  {
+    "ruleId": "GHA003",
+    "severity": "low",
+    "line": 14
+  }
+]

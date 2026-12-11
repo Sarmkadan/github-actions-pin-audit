@@ -1,0 +1,23 @@
+name: Container checks
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - name: Lint with alpine image
+        uses: docker://alpine:3.19
+        with:
+          args: sh -c "apk add shellcheck && shellcheck scripts/*.sh"
+      - name: Trivy scan (pinned digest)
+        uses: docker://aquasec/trivy@sha256:9ac7a6c3c0b1e0f6d2a4b8c9e7f1a3d5b6c8e0f2a4b6c8d0e2f4a6b8c0d2e4f6
+      - name: Local action
+        uses: ./.github/actions/notify
+      - name: Image without tag
+        uses: docker://ghcr.io/acme/linter

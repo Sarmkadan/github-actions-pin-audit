@@ -1,0 +1,12 @@
+[
+  {
+    "ruleId": "GHA002",
+    "severity": "medium",
+    "line": 2
+  },
+  {
+    "ruleId": "GHA004",
+    "severity": "critical",
+    "line": 9
+  }
+]

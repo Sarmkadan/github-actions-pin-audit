@@ -20,7 +20,7 @@ line numbers and can rewrite mutable refs to SHAs from a reviewed lock file - fu
 | GHA002 | medium   | No top-level `permissions:` while some job has none either |
 | GHA003 | high / low | `permissions: write-all` at workflow or job level (high); a scope map granting `write` to high-risk scopes (contents, packages, actions, id-token, security-events, pull-requests) in a `pull_request_target` or `issue_comment` workflow (high); any other `write` grant (low) |
 | GHA006 | medium   | `permissions:` value that is not `read-all`, `write-all` or a scope map (e.g. `writeall`, `read`, empty) |
-| GHA004 | critical | `pull_request_target` workflow that checks out the PR head (`ref`/`repository` from `github.event.pull_request.head.*`, `github.head_ref`) |
+| GHA004 | critical | Privileged `pull_request_target` or `workflow_run` workflow that checks out the untrusted PR head (`ref`/`repository` from `github.event.pull_request.head.*`, `github.head_ref`, `github.event.workflow_run.head_*`); matching ignores case, whitespace and `['key']` index syntax |
 | GHA005 | high / medium / low | Untrusted value interpolated directly in a `run:` script: known-tainted `github.event` fields (title, body, message, ref, …) and `github.head_ref` (high); other `github.event` fields not on the known-safe list (medium); `inputs.*` on `workflow_dispatch`/`workflow_call` workflows (low) |
 | GHA000 | high     | Workflow file that is not valid YAML |
 

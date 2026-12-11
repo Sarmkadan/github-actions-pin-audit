@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using GithubActionsPinAudit.Model;
 using GithubActionsPinAudit.Output;
@@ -13,8 +14,12 @@ namespace GithubActionsPinAudit.Cli;
 /// </summary>
 public static class CliApp
 {
-    /// <summary>Tool version reported in SARIF output.</summary>
-    public const string Version = "0.1.0";
+    /// <summary>
+    /// Tool version reported by <c>--version</c> and in SARIF <c>tool.driver.version</c>. Taken from the assembly's
+    /// informational version with the <c>+</c> source revision suffix removed, falling back to the assembly version
+    /// (three components) and then <c>0.0.0</c>.
+    /// </summary>
+    public static string Version { get; } = ReadVersion();
 
     /// <summary>Usage text.</summary>
     public const string Usage = """
@@ -160,6 +165,20 @@ public static class CliApp
 
         stdout.WriteLine($"{pinned} reference(s) pinned{(options.DryRun ? " (dry run)" : string.Empty)}, {unresolved} unresolved.{(skipped > 0 ? $" {skipped} file(s) skipped (invalid YAML)." : string.Empty)}");
         return unresolved > 0 || skipped > 0 ? 1 : 0;
+    }
+
+    private static string ReadVersion()
+    {
+        var assembly = typeof(CliApp).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var withoutRevision = informational?.Split('+')[0];
+        if (!string.IsNullOrWhiteSpace(withoutRevision))
+        {
+            return withoutRevision;
+        }
+
+        var assemblyVersion = assembly.GetName().Version;
+        return assemblyVersion is null ? "0.0.0" : assemblyVersion.ToString(3);
     }
 
     /// <summary>

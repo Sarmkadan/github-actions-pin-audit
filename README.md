@@ -29,7 +29,7 @@ line numbers and can rewrite mutable refs to SHAs from a reviewed lock file - fu
 Requires the .NET 10 SDK.
 
 ```bash
-git clone <this repository>
+git clone https://github.com/Sarmkadan/github-actions-pin-audit.git
 cd github-actions-pin-audit
 dotnet pack src/GithubActionsPinAudit -c Release -o ./nupkg
 dotnet tool install --tool-path ./tools --add-source ./nupkg GithubActionsPinAudit

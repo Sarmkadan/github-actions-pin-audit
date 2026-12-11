@@ -33,7 +33,11 @@ public static class CliApp
         """;
 
     /// <summary>Runs the tool.</summary>
-    public static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride = null)
+    /// <remarks>
+    /// Cancellation is checked before any output is written and between workflow files; a cancelled run exits with 130
+    /// and leaves an existing <c>--output</c> file unchanged.
+    /// </remarks>
+    public static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(stdout);
@@ -66,9 +70,15 @@ public static class CliApp
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return options.Command == "scan"
-                ? Scan(options, stdout, stderr)
-                : Pin(options, stdout, stderr, resolverOverride);
+                ? Scan(options, stdout, stderr, cancellationToken)
+                : Pin(options, stdout, stderr, resolverOverride, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            stderr.WriteLine("error: cancelled");
+            return 130;
         }
         catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -87,25 +97,51 @@ public static class CliApp
         }
     }
 
-    private static int Scan(CliOptions options, TextWriter stdout, TextWriter stderr)
+    private static int Scan(CliOptions options, TextWriter stdout, TextWriter stderr, CancellationToken cancellationToken)
     {
-        var runner = new RuleRunner(RuleRunner.DefaultRules());
-        var fileCount = RuleRunner.DiscoverWorkflows(options.Directory).Count;
-        var findings = runner.ScanDirectory(options.Directory);
-
-        using var fileWriter = options.Output is null ? null : new StreamWriter(options.Output);
-        var writer = (TextWriter?)fileWriter ?? stdout;
-        switch (options.Format)
+        if (options.Output is { } outputPath && Directory.Exists(Path.GetFullPath(outputPath)))
         {
-            case OutputFormat.Json:
-                JsonReportWriter.Write(writer, findings);
-                break;
-            case OutputFormat.Sarif:
-                SarifWriter.Write(writer, findings, runner.Rules, Version);
-                break;
-            default:
-                TextReportWriter.Write(writer, findings, fileCount);
-                break;
+            throw new IOException($"Output path is a directory: {outputPath}");
+        }
+
+        var runner = new RuleRunner(RuleRunner.DefaultRules());
+        var files = RuleRunner.DiscoverWorkflows(options.Directory);
+        var findings = new List<Finding>();
+        foreach (var path in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var relative = Path.GetRelativePath(options.Directory, path).Replace('\\', '/');
+            findings.AddRange(runner.ScanText(relative, File.ReadAllText(path)));
+        }
+
+        findings = findings.OrderBy(f => f.File, StringComparer.Ordinal)
+            .ThenBy(f => f.Line)
+            .ThenBy(f => f.RuleId, StringComparer.Ordinal)
+            .ToList();
+
+        void WriteReport(TextWriter writer)
+        {
+            switch (options.Format)
+            {
+                case OutputFormat.Json:
+                    JsonReportWriter.Write(writer, findings);
+                    break;
+                case OutputFormat.Sarif:
+                    SarifWriter.Write(writer, findings, runner.Rules, Version);
+                    break;
+                default:
+                    TextReportWriter.Write(writer, findings, files.Count);
+                    break;
+            }
+        }
+
+        if (options.Output is null)
+        {
+            WriteReport(stdout);
+        }
+        else
+        {
+            AtomicFileWriter.Write(options.Output, WriteReport);
         }
 
         if (options.FailOn is { } threshold && findings.Any(f => f.Severity >= threshold))
@@ -117,7 +153,7 @@ public static class CliApp
         return 0;
     }
 
-    private static int Pin(CliOptions options, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride)
+    private static int Pin(CliOptions options, TextWriter stdout, TextWriter stderr, IShaResolver? resolverOverride, CancellationToken cancellationToken)
     {
         var resolver = resolverOverride ?? LockFileResolver.Load(
             options.LockFile ?? Path.Combine(options.Directory, LockFileResolver.DefaultFileName));
@@ -128,6 +164,7 @@ public static class CliApp
         var skipped = 0;
         foreach (var path in RuleRunner.DiscoverWorkflows(options.Directory))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var relative = Path.GetRelativePath(options.Directory, path).Replace('\\', '/');
             var bytes = File.ReadAllBytes(path);
             var (source, encoding, preamble) = DecodeText(bytes);
